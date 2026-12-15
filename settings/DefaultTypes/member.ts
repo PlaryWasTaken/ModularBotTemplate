@@ -4,7 +4,7 @@ import {
     UserSelectMenuBuilder, UserSelectMenuInteraction
 } from "discord.js";
 import {InteractionView} from "../../util/InteractionView";
-import {Setting} from "../Setting";
+import {buildSettingEmbed, Setting} from "../Setting";
 import {ExtendedClient} from "../../types";
 
 type RoleSettingStructure = {
@@ -58,10 +58,11 @@ export class MemberSettingFile implements Setting<GuildMember> {
                 .setCustomId('select')
             const row = new ActionRowBuilder<UserSelectMenuBuilder>()
                 .setComponents([roleSelectMenu])
-            const embed = new EmbedBuilder()
-                .setTitle(`Configurar ${this.name}`)
-                .setDescription(this.description || 'Selecione uma pessoa')
-                .setColor(this.structure.color as `#${string}` ?? `#ffffff`)
+            // Standard header: Valor atual now shows the current member (parseToField).
+            // Description resolution is embedDescription || description (see channel.ts).
+            const embed = buildSettingEmbed(this, {
+                description: this.descriptionMetadata || this.description || 'Selecione uma pessoa'
+            })
             await view.update({
                 embeds: [embed],
                 components: [row],

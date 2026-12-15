@@ -34,7 +34,7 @@ export class ObjectFlags {
         return new Promise((resolve, reject) => {
             if (!this.client.flags.flags.has(flag)) {
                 this.logger.warning(`Flag ${flag} is not registered, ignoring`)
-                return reject(undefined)
+                return reject(new Error(`Flag ${flag} is not registered`))
             }
             this.object.data.flags.set(flag, value)
             this.object.data.save().then(() => {
@@ -45,6 +45,8 @@ export class ObjectFlags {
 
     public delete(flag: string) {
         this.object.data.flags.delete(flag)
+        this.object.data.markModified('flags')
+        this.object.save()
         return this
     }
 

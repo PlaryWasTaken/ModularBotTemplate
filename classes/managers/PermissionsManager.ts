@@ -38,7 +38,19 @@ export interface ResolutionResult {
 }
 
 /** Per-request cache: avoids re-running resolvers for the same member+channel */
-export type SubjectCache = Map<string, string[]>; // "memberId:channelId" → matched resolver IDs
+export type SubjectCache = Map<string, string[]>; // "permsId:memberId:channelId" → matched resolver IDs (key format is internal; callers pass a fresh Map)
+
+const permsIds = new WeakMap<object, number>();
+let nextPermsId = 1;
+
+function getPermsId(perms: object): number {
+    let id = permsIds.get(perms);
+    if (id === undefined) {
+        id = nextPermsId++;
+        permsIds.set(perms, id);
+    }
+    return id;
+}
 
 // ─── PermissionsManager ───────────────────────────────────────────────────────
 
@@ -75,7 +87,7 @@ export class PermissionsManager {
         channel: TextChannel | VoiceChannel,
         cache?: SubjectCache
     ): Promise<string[]> {
-        const cacheKey = `${member.id}:${channel.id}`;
+        const cacheKey = `${getPermsId(perms)}:${member.id}:${channel.id}`;
         if (cache?.has(cacheKey)) return cache.get(cacheKey)!;
         const results = await Promise.all(
             [...perms.activeIds].map(async (id): Promise<string | null> => {

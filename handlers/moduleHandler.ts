@@ -4,7 +4,7 @@ import * as path from "path";
 import winston, {Logger} from "winston";
 import {
     BaseModuleInterfacer,
-    CommandsMap, ConfigOption,
+    CommandsMap,
     ExtendedClient,
     Manifest,
     Module,
@@ -16,7 +16,6 @@ import commandHandler from "./commandHandler";
 import SlashCommand from "../classes/structs/SlashCommand";
 import Command from "../classes/structs/Command";
 import {Schema} from "mongoose";
-import AsyncLock from "async-lock";
 import {Collection} from "discord.js";
 
 function sleep(ms: number): Promise<void> {
@@ -43,7 +42,7 @@ async function loadModule(manifest: Manifest, logger: winston.Logger, client: Ex
     if (!moduleData) {
         const newModuleData = new client.defaultModels.setting({
             module: manifest.name,
-            settings: new Map<string, ConfigOption>(),
+            settings: new Map<string, any>(),
             data: {}
         })
         await newModuleData.save();
@@ -52,6 +51,14 @@ async function loadModule(manifest: Manifest, logger: winston.Logger, client: Ex
     }
     if (!moduleData.data) moduleData.data = {}
     await init(client, moduleData as any, moduleLogger).then(async ({interfacer, settings, userSettings}) => {
+        // Optional provenance for autocomplete (labels/search/ordering); clones made by the
+        // managers lose it, so the settings command re-derives it from client.modules.
+        // Display name follows the /ajuda consensus: interfacer.publicName || manifest name.
+        const moduleDisplayName = interfacer?.publicName || (manifest as {displayName?: string}).displayName || manifest.name;
+        for (const setting of [...(settings ?? []), ...(userSettings ?? [])]) {
+            setting.moduleName = manifest.name;
+            setting.moduleDisplayName = moduleDisplayName;
+        }
         if (!interfacer) interfacer = new class Interfacer implements BaseModuleInterfacer {
         }()
         // @ts-ignore
@@ -87,7 +94,7 @@ async function loadModule(manifest: Manifest, logger: winston.Logger, client: Ex
     })
 }
 
-export async function loadModules(logger: winston.Logger, client: ExtendedClient, lock: AsyncLock): Promise<{
+export async function loadModules(logger: winston.Logger, client: ExtendedClient): Promise<{
     userData: mongoseSchemaData,
     guildData: mongoseSchemaData,
     modules: discord.Collection<string, Module>
@@ -113,6 +120,9 @@ export async function loadModules(logger: winston.Logger, client: ExtendedClient
     const folders = fs.readdirSync(modulesPath);
 
     logger.notice(`Found ${folders.length} modules`);
+    // Fail-fast by design: any throw here aborts startup. Modules may depend on
+    // each other with no declared dependency graph, so continuing with a partial
+    // module set would only cascade the failure later, harder to diagnose.
     // Modules Setup
     let commands = {
         slash: new discord.Collection<string, SlashCommand>(),
@@ -128,13 +138,16 @@ export async function loadModules(logger: winston.Logger, client: ExtendedClient
                 const manifestPath = path.join(folderPath, file);
                 const data = fs.readFileSync(manifestPath, 'utf8');
                 const rawManifest: RawManifest = JSON.parse(data);
+                if (rawManifest.disabled) {
+                    logger.notice(`Skipping disabled module ${rawManifest.name ?? folder}`);
+                    continue;
+                }
                 if (!rawManifest.name) throw new Error(`No name found in manifest.json in ${folder}`);
                 if (!rawManifest.description) throw new Error(`No description found in manifest.json in ${folder}`);
                 if (!rawManifest.version) throw new Error(`No version found in manifest.json in ${folder}`);
                 if (!rawManifest.color) throw new Error(`No color found in manifest.json in ${folder}`);
                 // if (!rawManifest.eventsFolder && !rawManifest.commandsFolder) throw new Error(`No commands or events found in manifest.json in ${folder}`);
                 if (!rawManifest.initFile) throw new Error(`No init file found in manifest.json in ${folder}`);
-                if (rawManifest.disabled) continue  // Disabled module
                 const partialManifest: Partial<Manifest> = rawManifest
                 if (rawManifest.schemaDataFile) {
                     const fileName = rawManifest.schemaDataFile.split('.')[0];
@@ -202,7 +215,7 @@ export async function loadModules(logger: winston.Logger, client: ExtendedClient
         commands: undefined,
         interfacer: defaultModuleInterfacer,
         initFunc: async () => {
-            return defaultModuleInterfacer
+            return {interfacer: defaultModuleInterfacer, settings: [], userSettings: []}
         },
         settings: [],
         userSettings: []
@@ -210,10 +223,10 @@ export async function loadModules(logger: winston.Logger, client: ExtendedClient
     client.cachedEvents.set(defaultModule.name, await eventHandler(client, defaultModule))
     defaultModule.commands = await commandHandler(client, defaultModule)
     for (const command of defaultModule.commands.text) {
-        commands.text.set(command[1].name, command[1]);
+        commands.text.set(command[0], command[1]);
     }
     for (const command of defaultModule.commands.slash) {
-        commands.slash.set(command[1].data.name, command[1]);
+        commands.slash.set(command[0], command[1]);
     }
     client.modules.set('Default', defaultModule);
     logger.notice('Defaults loaded');

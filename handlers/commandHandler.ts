@@ -37,6 +37,16 @@ async function findJsFiles(dir: string, logger: Logger, commandLogger: Logger, m
     return { text: textCommands, slash: slashCommands };
 }
 
+function setTextCommand(commands: CommandsMap, key: string, file: Command, logger: Logger) {
+    if (commands.text.has(key)) logger.error(`Duplicate text command key "${key}" detected, overwriting previous registration`);
+    commands.text.set(key, file);
+}
+
+function setSlashCommand(commands: CommandsMap, file: SlashCommand, logger: Logger) {
+    if (commands.slash.has(file.data.name)) logger.error(`Duplicate slash command "${file.data.name}" detected, overwriting previous registration`);
+    commands.slash.set(file.data.name, file);
+}
+
 export default async (client: Client, module: Module):Promise<CommandsMap> => {
     const commandLogger = module.logger.child({ service: 'Command Loader', hexColor: '#CCAAFF' });
     if (module.name === 'Default') {
@@ -47,15 +57,15 @@ export default async (client: Client, module: Module):Promise<CommandsMap> => {
         }
         for (const file of text) {
             commandLogger.info(`Loading command ${file.name} from Defaults`);
-            commands.text.set(file.name, file);
+            setTextCommand(commands, file.name, file, commandLogger);
             for (const alias of file.aliases) {
                 commandLogger.info(`Loading alias ${alias} for command ${file.name} from Defaults`);
-                commands.text.set(alias, file);
+                setTextCommand(commands, alias, file, commandLogger);
             }
         }
         for (const file of slash) {
             commandLogger.info(`Loading slash command ${file.data.name} from Defaults`);
-            commands.slash.set(file.data.name, file);
+            setSlashCommand(commands, file, commandLogger);
         }
         return commands;
     } else {
@@ -66,15 +76,15 @@ export default async (client: Client, module: Module):Promise<CommandsMap> => {
         }
         for (const file of text) {
             commandLogger.info(`Loading command ${file.name} from module ${module.name}`);
-            commands.text.set(file.name, file);
+            setTextCommand(commands, file.name, file, commandLogger);
             for (const alias of file.aliases) {
                 commandLogger.info(`Loading alias ${alias} for command ${file.name} from module ${module.name}`);
-                commands.text.set(alias, file);
+                setTextCommand(commands, alias, file, commandLogger);
             }
         }
         for (const file of slash) {
             commandLogger.info(`Loading slash command ${file.data.name} from module ${module.name}`);
-            commands.slash.set(file.data.name, file);
+            setSlashCommand(commands, file, commandLogger);
         }
         return commands;
     }

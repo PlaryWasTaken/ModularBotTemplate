@@ -5,19 +5,60 @@ import {Client} from "../../index";
 const prefix: string = 'k!';
 
 
-export async function runCommand( commandName: string, message: Message<true>, args: string[]) {
+/**
+ * Outcome of a `runCommand` dispatch. The text-command path ignores this; callers
+ * acting on someone's behalf use it to report what
+ * actually happened instead of assuming success.
+ * - `executed`: permission checks passed and the command was dispatched (and, when
+ *   `awaitCompletion` is set, ran to completion without throwing).
+ * - `denied`: permission resolution or Discord flags blocked it (message already sent).
+ * - `not_found` / `disabled` / `unavailable`: no command, temp-disabled, or missing module.
+ * - `error`: only with `awaitCompletion` — the command function threw/rejected.
+ */
+export type RunCommandOutcome =
+    | {status: 'executed'}
+    | {status: 'denied'}
+    | {status: 'not_found'}
+    | {status: 'disabled'}
+    | {status: 'unavailable'}
+    | {status: 'error', error: unknown};
+
+export async function runCommand(
+    commandName: string,
+    message: Message<true>,
+    args: string[],
+    options?: {awaitCompletion?: boolean},
+): Promise<RunCommandOutcome> {
 
     Client.logger.info(`Command received: ${commandName}`);
-    if (!commandName) return;
+    if (!commandName) return {status: 'not_found'};
     const command = Client.commands.text.get(commandName);
     Client.logger.info(`Command found: ${command?.name}`);
-    if (!command) return;
+    if (!command) return {status: 'not_found'};
     if (!command.logger) command.logger = Client.logger.child({fallback: true});
-    if (!command.module) return;
-    if (command.disabled) return message.reply('Este comando está desativado temporariamente');
+    if (!command.module) return {status: 'unavailable'};
+    if (command.disabled) {
+        await message.reply('Este comando está desativado temporariamente');
+        return {status: 'disabled'};
+    }
     const module = Client.modules.get(command.module);
-    if (!module) return;
+    if (!module) return {status: 'unavailable'};
 
+    const guild = await Client.guildHandler.fetchOrCreate(message.guild.id);
+    const computed = await Client.permissionHandler.resolve(`Commands.${command.name}`, guild.permissionOverrides, message.member as GuildMember, message.channel as TextChannel);
+    const noPermission = `Você não tem permissão para usar este comando`
+
+    if (command.permissions && (computed.status === "unknown" || computed.status === "abstained")) {
+        const missingPermissions = command.permissions.filter(perm => !message.member?.permissions.has(perm));
+        if (missingPermissions.length > 0) {
+            await message.reply(noPermission);
+            return {status: 'denied'};
+        }
+    }
+    if (computed.status === "denied") {
+        await message.reply(noPermission);
+        return {status: 'denied'};
+    }
     Client.logger.info(`Command executed: ${command.name}`, {
         command: {
             name: command.name,
@@ -33,16 +74,7 @@ export async function runCommand( commandName: string, message: Message<true>, a
             id: message.author.id
         }
     })
-    const guild = await Client.guildHandler.fetchOrCreate(message.guild.id);
-    const computed = await Client.permissionHandler.resolve(`Commands.${command.name}`, guild.permissionOverrides, message.member as GuildMember, message.channel as TextChannel);
-    const noPermission = `Você não tem permissão para usar este comando`
-
-    if (command.permissions && (computed.status === "unknown" || computed.status === "abstained")) {
-        const missingPermissions = command.permissions.filter(perm => !message.member?.permissions.has(perm));
-        if (missingPermissions.length > 0) return message.reply(noPermission);
-    }
-    if (computed.status === "denied") return message.reply(noPermission)
-    command.func({
+    const invocation = {
         client: Client,
         message: message,
         args: args,
@@ -51,7 +83,20 @@ export async function runCommand( commandName: string, message: Message<true>, a
         guild: guild,
         interfacer: module.interfacer,
         usedName: commandName
-    })
+    };
+    if (!options?.awaitCompletion) {
+        // Fire-and-forget: the historic text-dispatch behavior. Completion and async
+        // failures are intentionally not observed on this path.
+        command.func(invocation);
+        return {status: 'executed'};
+    }
+    try {
+        await command.func(invocation);
+        return {status: 'executed'};
+    } catch (error) {
+        Client.logger.error(`Command ${command.name} failed during awaited dispatch`, {error});
+        return {status: 'error', error};
+    }
 }
 
 export const event: Event<"messageCreate"> = {

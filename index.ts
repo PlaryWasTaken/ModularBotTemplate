@@ -89,44 +89,6 @@ export function createLogger(service: string, hexColor: string): winston.Logger 
 }
 
 const logger = createLogger('Main', '#aa00ff');
-/*
-logger.rejections.handle(
-    new winston.transports.File({
-        filename: 'logs/rejections-main.log',
-        format: winston.format.combine(
-            winston.format.json(),
-            winston.format.label({label: path.basename(module.filename)}),
-            winston.format.timestamp(),
-            winston.format.splat()
-        )
-    }),
-    new winston.transports.Console({
-        format: winston.format.combine(
-            //winston.format.colorize(),
-            winston.format.label({label: path.basename(module.filename)}),
-            winston.format.printf(info => `[${info.label} - ${info.level}] ${info.message}`),
-            winston.format.splat()
-        )
-    })
-);
-logger.exceptions.handle(
-    new winston.transports.File({
-        filename: 'logs/exceptions-main.log',
-        format: winston.format.combine(
-            winston.format.json(),
-            winston.format.label({label: path.basename(module.filename)}),
-            winston.format.timestamp()
-        )
-    }),
-    new winston.transports.Console({
-        format: winston.format.combine(
-            //winston.format.colorize(),
-            winston.format.label({label: path.basename(module.filename)}),
-            winston.format.printf(info => `[${info.label} - ${info.level}] ${info.message}`)
-        )
-    })
-);
- */
 
 const settingsModel = mongoose.model('module settings', new mongoose.Schema({
     "module": {
@@ -191,7 +153,6 @@ dClient.login(process.env.DISCORD_TOKEN).then(async (): Promise<void> => {
         setting: settingsModel
     }
     client.globalLock = lock;
-    client.commandMiddleware = []
     client.profileHandler = new UserHandler(client, logger.child({service: 'User Handler', hexColor: '#bbaaff'}));
     client.guildHandler = new GuildHandler(client, logger.child({service: 'Guild Handler', hexColor: '#bbaaff'}));
     client.flags = new FlagsManager(client, logger.child({service: 'Flags Manager', hexColor: '#633cff'}));
@@ -212,7 +173,15 @@ dClient.login(process.env.DISCORD_TOKEN).then(async (): Promise<void> => {
     client.permissionHandler.registerResolver("Time", TimeNamespace, 20)
     logger.info('Default permission namespaces registered');
 
-    const {userData, guildData} = await loadModules(logger, client, lock);
+    // Warning: module initializers must not call profileHandler/guildHandler.fetchOrCreate — it deadlocks on the fullyReady lock held while modules load.
+    let userData: Awaited<ReturnType<typeof loadModules>>['userData'];
+    let guildData: Awaited<ReturnType<typeof loadModules>>['guildData'];
+    try {
+        ({userData, guildData} = await loadModules(logger, client));
+    } catch (err) {
+        logger.crit(`Module loading failed, aborting startup: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
+        process.exit(1);
+    }
     logger.notice('All modules loaded!');
     const keys = Object.keys(userData);
     logger.notice(`User schema has the keys: ${chalk.green(keys.join(', '))}`);

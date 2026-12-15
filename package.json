@@ -8,14 +8,14 @@
     "startDev": "ts-node index.ts",
     "start": "npm run build && cd dist && node index.js",
     "generate:user-augments": "node scripts/generate-user-augments.mjs",
-    "build": "npm run generate:user-augments && npm i && rm -rf dist/* && tsc",
-    "buildCoolify": "rm modules/* -r && npm run build",
-    "postbuild": "copyfiles **/*.json **/*.txt .env -e *.json dist && del-cli \"dist/node_modules\" \"dist/dist\" \"dist/web\"",
-    "postinstall": "node scripts/postinstall.mjs"
+    "build": "npm run generate:user-augments && npm i && node scripts/clean.mjs dist && tsc",
+    "buildCoolify": "npm run build",
+    "postbuild": "copyfiles **/*.json **/*.txt .env -e *.json dist && del-cli \"dist/node_modules\" \"dist/dist\""
   },
   "author": "Plary",
   "license": "ISC",
   "dependencies": {
+    "@google/genai": "^3.0.0",
     "@slime/stopwatch": "^1.2.2",
     "async-lock": "^1.4.1",
     "axios": "1.15.0",

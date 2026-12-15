@@ -6,7 +6,12 @@ import {ObjectFlags} from "./ObjectFlags";
 import {HydratedDocument} from "mongoose";
 import {Permissions} from "./Permissions";
 import {parseFromDatabase} from "../../util/parsingRelated";
-import {concatMap, from, retry, Subject, tap} from "rxjs";
+import {catchError, concatMap, defer, EMPTY, from, retry, Subject, tap} from "rxjs";
+
+type SaveJob = {
+    resolve: () => void;
+    reject: (err: any) => void;
+};
 
 export default class Guild {
     public client: ExtendedClient;
@@ -16,7 +21,7 @@ export default class Guild {
     public permissionOverrides: Permissions;
     public readonly id: string;
     public flags: ObjectFlags;
-    private saveQueue$: Subject<void>;
+    private saveQueue$: Subject<SaveJob>;
     constructor(client: ExtendedClient, guild: discord.Guild, guildData: any, settings: Collection<string,Setting<unknown>>) {
         this.client = client
         this.guild = guild
@@ -27,8 +32,8 @@ export default class Guild {
         this.flags = new ObjectFlags(client, this)
         this.saveQueue$ = new Subject()
         this.saveQueue$.pipe(
-            concatMap(() =>
-                from(this.data.save()).pipe(
+            concatMap(job =>
+                defer(() => from(this.data.save())).pipe(
                     tap({
                         next: () => {
                             this.client.logger.debug(
@@ -49,14 +54,23 @@ export default class Guild {
                     retry({
                         count: 5,
                         delay: 200
-                    })
+                    }),
+                    tap({
+                        next: () => job.resolve(),
+                        error: err => job.reject(err),
+                    }),
+                    catchError(() => EMPTY)
                 )
             )
         ).subscribe()
     }
-    public save(): void {
-        this.saveQueue$.next()
-        return;
+    public save(): Promise<void> {
+        const promise = new Promise<void>((resolve, reject) => {
+            this.saveQueue$.next({resolve: () => resolve(), reject})
+        })
+        promise.catch(() => {
+        })
+        return promise;
     }
 }
 

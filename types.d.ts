@@ -33,36 +33,6 @@ import {settingData} from "./index";
 import {FlagsManager} from "./classes/managers/FlagsManager";
 import {PermissionsManager} from "./classes/managers/PermissionsManager";
 import SharedClientsManager from "./classes/managers/SharedClientsManager";
-type configFunc = (args: {
-    client: ExtendedClient,
-    logger: Logger,
-    oldConfig: GenericOption,
-    newConfig: GenericOption
-}) => Promise<true | { err: boolean, reason: string }>;
-
-type EncodableJSON = string | {
-    toString(): string;
-}
-
-type ConfigOption = SettingStructure
-
-/*
-{
-    name: string,
-    description?: string,
-    eventName: string,
-    permission?: PermissionResolvable,
-    value?: string,
-    default?: string,
-} | {
-    name: string,
-    description?: string,
-    eventName: string,
-    permission?: PermissionResolvable,
-    value: EncodableJSON<any>,
-    default?: string,
-}
- */
 class BaseModuleInterfacer {
     [key: string]: any;
 }
@@ -105,15 +75,6 @@ interface SlashCommandAutoCompleteArgs {
     guild: Guild,
     interfacer: BaseModuleInterfacer
 }
-type MiddlewareArgs = {
-    client: ExtendedClient,
-    logger: Logger,
-    profile: User,
-    guild: Guild,
-    interfacer: BaseModuleInterfacer,
-    command: Command | SlashCommand,
-}
-
 interface ExtendedClient extends Client {
     logger: Logger;
 
@@ -123,8 +84,6 @@ interface ExtendedClient extends Client {
 
     flags: FlagsManager;
 
-    typesCollection: Collection<string, typeFile>;
-
     profileHandler: ProfileManager;
 
     guildHandler: GuildManager;
@@ -132,8 +91,6 @@ interface ExtendedClient extends Client {
     slashHandler: SlashManager;
 
     permissionHandler: PermissionsManager;
-
-    commandMiddleware: ((args: MiddlewareArgs) => Promise<boolean>)[];
 
     modules: Collection<string, Module>;
     defaultModels: {
@@ -174,8 +131,6 @@ interface ExtendedClient extends Client {
     removeAllListeners<K extends keyof ExtendedClientEvents>(event?: K): this;
 
     removeAllListeners<S extends string | symbol>(event?: Exclude<S, keyof ExtendedClientEvents>): this;
-
-    addMiddleware(func: (args: MiddlewareArgs) => Promise<boolean>): void;
 }
 
 interface mongoseSchemaData {
@@ -184,8 +139,8 @@ interface mongoseSchemaData {
 
 interface Manifest extends RawManifest {
     data: {
-        user?: Schema,
-        guild?: Schema
+        user?: Schema | mongoseSchemaData,
+        guild?: Schema | mongoseSchemaData
     }
 }
 
@@ -196,8 +151,8 @@ interface RawManifest {
     color: string,
     schemaDataFile?: string,
     initFile: string,
-    eventsFolder: string,
-    commandsFolder: string,
+    eventsFolder?: string,
+    commandsFolder?: string,
     disabled?: boolean,
 }
 
@@ -220,7 +175,7 @@ interface Module {
     initFunc: (
         client: ExtendedClient,
         moduleData: settingDoc,
-        moduleLogger: Logger) => Promise<BaseModuleInterfacer>,
+        moduleLogger: Logger) => Promise<{ interfacer: BaseModuleInterfacer, settings: Setting<unknown>[], userSettings: Setting<unknown>[] }> ,
     data: Manifest,
     commands?: CommandsMap,
     interfacer: BaseModuleInterfacer,
@@ -252,7 +207,8 @@ export interface ExtendedClientEvents extends ClientEvents {
     ];
     tick: [],
     fullyReady: [],
-    dbReady: []
+    dbReady: [],
+    startTicks: []
 }
 
 

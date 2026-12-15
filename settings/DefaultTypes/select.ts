@@ -6,7 +6,7 @@ import {
     EmbedBuilder, StringSelectMenuBuilder, StringSelectMenuInteraction
 } from "discord.js";
 import {InteractionView} from "../../util/InteractionView";
-import {BaseSettingStructure, Setting} from "../Setting";
+import {BaseSettingStructure, buildSettingEmbed, formatSettingValue, Setting} from "../Setting";
 
 type SelectSettingStructure = BaseSettingStructure & {
     options: string[]
@@ -60,22 +60,16 @@ export class SelectSetting implements Setting<string[]> {
         this.id = setting.id
     }
 
+    // Empty selections render 'Não definido' (formatSettingValue also guards this);
+    // the old `join(', ') ?? 'Não definido'` rendered a blank field for [].
+    public formatValue(value: string[]): string {
+        return value.length ? value.join(', ') : 'Não definido'
+    }
+
     public run(view: InteractionView): Promise<string[]> {
         return new Promise(async (resolve) => {
             if (this.style === "StringSelectMenu") {
-                const embed = new EmbedBuilder()
-                    .setTitle(`Configurar ${this.name}`)
-                    .setFields([
-                        {
-                            name: 'Descrição',
-                            value: `${this.description}`,
-                        },
-                        {
-                            name: 'Valor atual',
-                            value: `${this.value?.join(', ') ?? 'Não definido'}`,
-                        }
-                    ])
-                    .setColor(`#ffffff`)
+                const embed = buildSettingEmbed(this)
                 const buttons = new ActionRowBuilder<ButtonBuilder>()
                     .setComponents([
                         new ButtonBuilder()
@@ -98,7 +92,7 @@ export class SelectSetting implements Setting<string[]> {
                             },
                             {
                                 name: 'Valor atual',
-                                value: `${this.value?.join(', ') ?? 'Não definido'}`,
+                                value: `${formatSettingValue(this, this.value)}`,
                             }
                         ])
                         .setColor(`#ffffff`)
@@ -136,7 +130,7 @@ export class SelectSetting implements Setting<string[]> {
                                 },
                                 {
                                     name: 'Valor atual',
-                                    value: `${this.value?.join(', ') ?? 'Não definido'}`,
+                                    value: `${formatSettingValue(this, this.value)}`,
                                 }
                             ])
                             .setColor(`#ffffff`)
@@ -162,19 +156,7 @@ export class SelectSetting implements Setting<string[]> {
                     createLogger(view).warning(`SelectSetting ${this.name} has more than 1 min and is in Button mode, this is not supported and will be set to 1`)
                     this.min = 1
                 }
-                const embed = new EmbedBuilder()
-                    .setTitle(`Configurar ${this.name}`)
-                    .setFields([
-                        {
-                            name: 'Descrição',
-                            value: `${this.description}`,
-                        },
-                        {
-                            name: 'Valor atual',
-                            value: `${this.value?.join(', ') ?? 'Não definido'}`,
-                        }
-                    ])
-                    .setColor(`#ffffff`)
+                const embed = buildSettingEmbed(this)
                 const buttons = new ActionRowBuilder<ButtonBuilder>()
                     .setComponents([
                         new ButtonBuilder()
@@ -197,7 +179,7 @@ export class SelectSetting implements Setting<string[]> {
                             },
                             {
                                 name: 'Valor atual',
-                                value: `${this.value?.join(', ') ?? 'Não definido'}`,
+                                value: `${formatSettingValue(this, this.value)}`,
                             }
                         ])
                         .setColor(`#ffffff`)
@@ -227,7 +209,7 @@ export class SelectSetting implements Setting<string[]> {
                                 },
                                 {
                                     name: 'Valor atual',
-                                    value: `${this.value?.join(', ') ?? 'Não definido'}`,
+                                    value: `${formatSettingValue(this, this.value)}`,
                                 }
                             ])
                             .setColor(this.structure.color as `#${string}` ?? `#ffffff`)

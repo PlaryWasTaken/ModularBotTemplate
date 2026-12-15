@@ -6,7 +6,7 @@ import {
     EmbedBuilder
 } from "discord.js";
 import {InteractionView} from "../../util/InteractionView";
-import {BaseSettingStructure, Setting} from "../Setting";
+import {BaseSettingStructure, buildSettingEmbed, Setting} from "../Setting";
 
 
 
@@ -28,22 +28,17 @@ export class BooleanSettingFile implements Setting<boolean> {
         this.id = setting.id;
     }
 
+    // Display only: unset (undefined) renders 'Não definido' via formatSettingValue
+    // before this is called, so it no longer conflates never-set with stored false.
+    // Button disabled-state and timeout resolution keep their existing semantics.
+    public formatValue(value: boolean): string {
+        return value ? 'Ativado' : 'Desativado'
+    }
+
     public run(view: InteractionView): Promise<boolean> {
         return new Promise(async (resolve) => {
             const value = !!(this.value)
-            const embed = new EmbedBuilder()
-                .setTitle(`Configurar ${this.name}`)
-                .setFields([
-                    {
-                        name: 'Descrição',
-                        value: `${this.description}`,
-                    },
-                    {
-                        name: 'Valor atual',
-                        value: `${value ? 'Ativado' : 'Desativado'}`,
-                    }
-                ])
-                .setColor(this.structure.color as `#${string}` ?? `#ffffff`)
+            const embed = buildSettingEmbed(this)
             const buttons = new ActionRowBuilder<ButtonBuilder>()
                 .setComponents([
                     new ButtonBuilder()

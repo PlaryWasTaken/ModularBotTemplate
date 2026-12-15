@@ -112,12 +112,12 @@ export async function AccountAgeNamespace(args: string[], member: GuildMember, c
     return compareNumeric(op, accountAgeMs, thresholdMs)
 }
 
-// Checks the current time against a range (UTC).
+// Checks the current time against a range, in the process-local time.
 //
 // Usage:
-//   Time.hour.22-06     — between 22:00 and 06:00 UTC (wraps midnight)
-//   Time.hour.09-17     — between 09:00 and 17:00 UTC
-//   Time.day.1-5        — Monday through Friday (1=Mon, 7=Sun, ISO weekday)
+//   Time.hour.22-06     — between 22:00 and 06:00 (end-exclusive, wraps midnight)
+//   Time.hour.09-17     — between 09:00 and 17:00 (end-exclusive)
+//   Time.day.1-5        — Sunday through Thursday (1=Sunday, 7=Saturday, both ends inclusive)
 //
 // Supported sub-resolvers: hour, day
 
@@ -140,7 +140,7 @@ export async function TimeNamespace(args: string[], member: GuildMember, channel
             return current >= start && current < end
         }
         case 'day': {
-            // ISO weekday: 1=Monday, 7=Sunday
+            // Weekday in process-local time: 1=Sunday, 7=Saturday (Date.getDay() + 1), both ends inclusive
             const current = new Date().getDay() + 1
             if (start > end) return current >= start || current <= end
             return current >= start && current <= end

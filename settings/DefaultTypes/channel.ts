@@ -9,7 +9,7 @@ import {
 } from "discord.js";
 import {ExtendedClient} from "../../types";
 import {InteractionView} from "../../util/InteractionView";
-import {Setting} from "../Setting";
+import {buildSettingEmbed, Setting} from "../Setting";
 
 type ChannelSettingStructure = {
     name: string;
@@ -63,10 +63,13 @@ export class ChannelSettingFile implements Setting<GuildBasedChannel> {
                 .setChannelTypes(this.channelTypes ? this.channelTypes : [ChannelType.GuildText])
             const row = new ActionRowBuilder<ChannelSelectMenuBuilder>()
                 .setComponents([channelSelectMenu])
-            const embed = new EmbedBuilder()
-                .setTitle(`Configurar ${this.name}`)
-                .setDescription(this.descriptionMetadata || 'Selecione um canal' + (this.value ? `\nChat atual: ${this.value.toString()}` : '') )
-                .setColor(this.structure.color as `#${string}` ?? `#ffffff`)
+            // Description resolution is embedDescription || description || placeholder,
+            // unified with role/member (channel previously ignored `description` entirely).
+            // The old appended `\nChat atual: …` suffix is replaced by the Valor atual
+            // field (parseToField: Nome/ID).
+            const embed = buildSettingEmbed(this, {
+                description: this.descriptionMetadata || this.description || 'Selecione um canal'
+            })
             await view.update({
                 embeds: [embed],
                 components: [row],

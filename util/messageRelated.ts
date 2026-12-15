@@ -1,9 +1,8 @@
 import {
-    ActionRowBuilder, Collection,
-    EmbedBuilder, GuildTextBasedChannel,
+    Collection,
+    GuildTextBasedChannel,
     Message
 } from "discord.js";
-import {EmbedMenu} from "./classes/EmbedMenu";
 
 
 export function waitForOneMessage<T extends boolean = false>(
@@ -30,7 +29,7 @@ export function waitForOneMessage<T extends boolean = false>(
         })
         collector.on('end', (collected, reason) => {
             if (reason === 'time') {
-                if (!errorOnNotCollected) {
+                if (errorOnNotCollected) {
                     reject('noMessages')
                 } else {
                     resolve(undefined as T extends true ? never : (Message | undefined))
@@ -39,39 +38,6 @@ export function waitForOneMessage<T extends boolean = false>(
         })
     })
 }
-
-export function embedMenuAskForString({menu, embed, handleErrors = false}: {
-    menu: EmbedMenu,
-    embed: EmbedBuilder,
-    handleErrors: boolean | undefined
-}): Promise<string> {
-    return new Promise(async (resolve, reject) => {
-        await menu.updatePage(embed, new ActionRowBuilder())
-        const msg = await waitForOneMessage({
-            channel: menu.channelObj,
-            filter: (msg) => msg.author.id === menu.authorId
-        })
-        if (!msg || msg.content === '') {
-            if (!handleErrors) {
-                return reject('noMessages')
-            } else {
-                const embed = new EmbedBuilder()
-                    .setTitle(`Erro`)
-                    .setDescription(`Você não enviou uma mensagem a tempo, tente usar o comando novamente.`)
-                    .setColor(`#ff4444`)
-                await menu.updatePage(embed, new ActionRowBuilder())
-                menu.stop()
-                return
-            }
-        }
-        if (msg.content === 'cancel') {
-            reject('Cancelled')
-        }
-        await msg.delete()
-        resolve(msg.content)
-    })
-}
-
 
 export function getAllChannelMessages(channel: GuildTextBasedChannel) {
     return new Promise<Collection<string, Message>>(async (resolve, reject) => {
@@ -101,20 +67,22 @@ export function getChannelMessages(channel: GuildTextBasedChannel, number: numbe
         const messages = new Collection<string, Message>()
         let total = number
         while (total > 0) {
-            await channel.messages.fetch({
-                limit: 100,
-                before: messages.last()?.id
-            }).then((fetched) => {
-                if (fetched.size === 0) {
-                    res(messages as Collection<string, Message<true>>)
-                }
-                fetched.forEach((msg) => {
-                    messages.set(msg.id, msg)
-                })
-                total -= 100
-            }).catch((err) => {
+            const limit = Math.min(100, total)
+            let fetched: Collection<string, Message<true>>
+            try {
+                fetched = await channel.messages.fetch({
+                    limit,
+                    before: messages.last()?.id
+                }) as Collection<string, Message<true>>
+            } catch (err) {
                 reject(err)
+                return
+            }
+            fetched.forEach((msg) => {
+                messages.set(msg.id, msg)
             })
+            total -= fetched.size
+            if (fetched.size < limit) break
         }
         res(messages as Collection<string, Message<true>>)
     })

@@ -146,8 +146,6 @@ export class ArraySetting implements Setting<Setting<unknown>["value"][]> {
                 return pages
             }
             const pages = generatePages(this)
-            // @ts-ignore
-            console.log(pages[0].components?.[0]?.components[0].options)
             const paginator = await createPaginator(view, pages, [PaginatorFlags.Wrap, PaginatorFlags.AutoInit, PaginatorFlags.RemoveSelect])
 
             view.on('select', async (i) => {

@@ -13,17 +13,6 @@ export const event: Event<"interactionCreate"> = {
             const module = client.modules.get(command.module)
             if (!module) return;
             try {
-                for (const middlewareFn of client.commandMiddleware) {
-                    const result = await middlewareFn({
-                        client,
-                        logger: command.logger,
-                        profile: await client.profileHandler.fetchOrCreate(interaction.user.id, interaction.guildId),
-                        guild: await client.guildHandler.fetchOrCreate(interaction.guildId),
-                        interfacer: module.interfacer,
-                        command
-                    })
-                    if (!result) return;
-                }
                 command.func({
                     client,
                     logger: command.logger,
@@ -50,7 +39,7 @@ export const event: Event<"interactionCreate"> = {
             } catch (error) {
                 console.log(error);
                 logger.error(error);
-                await interaction.reply({content: 'There was an error while executing this command!', ephemeral: true});
+                await interaction.reply({content: 'There was an error while executing this command!', ephemeral: true}).catch(() => {});
             }
         }
         if (interaction.isAutocomplete()) {

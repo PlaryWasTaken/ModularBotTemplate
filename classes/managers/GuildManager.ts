@@ -20,6 +20,9 @@ async function getAllSettings(client: ExtendedClient, guildData: any, guild: dis
         setting.parse = originalSetting.parse
         setting.parseToDatabase = originalSetting.parseToDatabase
         setting.condition = originalSetting.condition
+        setting.formatValue = originalSetting.formatValue
+        // Capture the prototype default before load/parse/raw assignment overwrites it (display-only 'Padrão').
+        setting.defaultValue = setting.value
 
         const settingData = guildData.settings.get(setting.id) as DbSetting
         // Loading bypasses default loading and parsing steps,
@@ -38,7 +41,7 @@ async function getAllSettings(client: ExtendedClient, guildData: any, guild: dis
             stopWatch.reset()
             continue
         }
-        if (settingData) {
+        if (settingData != null) {
             if (setting.parse) {
                 try {
                     setting.value = await setting.parse(settingData, client, guildData, guild)
@@ -89,50 +92,46 @@ export default class GuildManager {
         }
     }
 
-    fetchOrCreate(id: string, force?: boolean): Promise<Guild> {
-        return new Promise(async (resolve, err) => {
-            if (this.client.globalLock.isBusy('fullyReady')) await this.client.globalLock.acquire('fullyReady', () => {
-            })
-                const guild =
-                    force ?
-                        this.client.guilds.cache.get(id) || await this.client.guilds.fetch(id).catch(() => {
-                        }) :
-                        await this.client.guilds.fetch(id).catch(() => {
-                        })
+    async fetchOrCreate(id: string, force?: boolean): Promise<Guild> {
+        if (this.client.globalLock.isBusy('fullyReady')) await this.client.globalLock.acquire('fullyReady', () => {
+        })
+        const guild =
+            force ?
+                this.client.guilds.cache.get(id) || await this.client.guilds.fetch(id).catch(() => {
+                }) :
+                await this.client.guilds.fetch(id).catch(() => {
+                })
 
-                if (!guild) return err(`No guild! ${id}`)
-                let guildData = await this.client.defaultModels.guild.findOne({id: id})
-                if (!guildData) {
-                    const profile = await this.client.defaultModels.guild.create({
-                        id: id
-                    })
-                    await profile.save()
-                    guildData = profile
-                }
-                const settings = this.settingCache.get(id) ?? await getAllSettings(this.client, guildData, guild, this.logger)
-                this.settingCache.set(id, settings)
-                return resolve(new Guild(this.client, guild, guildData, settings))
+        if (!guild) throw `No guild! ${id}`
+        let guildData = await this.client.defaultModels.guild.findOne({id: id})
+        if (!guildData) {
+            const profile = await this.client.defaultModels.guild.create({
+                id: id
             })
+            await profile.save()
+            guildData = profile
+        }
+        const settings = this.settingCache.get(id) ?? await getAllSettings(this.client, guildData, guild, this.logger)
+        this.settingCache.set(id, settings)
+        return new Guild(this.client, guild, guildData, settings)
     }
 
-    findByKV(filter: any): Promise<Array<Guild>> {
-        return new Promise(async (resolve, err) => {
-            if (this.client.globalLock.isBusy('fullyReady')) await this.client.globalLock.acquire('fullyReady', () => {
-            })
-
-            const guildProfiles = await this.client.defaultModels.guild.find(filter)
-            if (!guildProfiles || guildProfiles.length === 0) return err('No guild profiles!')
-            const guilds: Guild[] = []
-            for (const guildProfile of guildProfiles) {
-                const guild = this.client.guilds.cache.get(guildProfile.id) || await this.client.guilds.fetch(guildProfile.id).catch(() => {})
-                if (!guild) continue
-                const settings = this.settingCache.get(guild.id) ?? await getAllSettings(this.client, guildProfile, guild, this.logger)
-                this.settingCache.set(guild.id, settings)
-                guilds.push(new Guild(this.client, guild, guildProfile, settings))
-            }
-            this.logger.debug(`Found ${guilds.length} guilds with filter "${JSON.stringify(filter)}" while searching by KV`)
-            resolve(guilds)
+    async findByKV(filter: any): Promise<Array<Guild>> {
+        if (this.client.globalLock.isBusy('fullyReady')) await this.client.globalLock.acquire('fullyReady', () => {
         })
+
+        const guildProfiles = await this.client.defaultModels.guild.find(filter)
+        if (!guildProfiles || guildProfiles.length === 0) throw 'No guild profiles!'
+        const guilds: Guild[] = []
+        for (const guildProfile of guildProfiles) {
+            const guild = this.client.guilds.cache.get(guildProfile.id) || await this.client.guilds.fetch(guildProfile.id).catch(() => {})
+            if (!guild) continue
+            const settings = this.settingCache.get(guild.id) ?? await getAllSettings(this.client, guildProfile, guild, this.logger)
+            this.settingCache.set(guild.id, settings)
+            guilds.push(new Guild(this.client, guild, guildProfile, settings))
+        }
+        this.logger.debug(`Found ${guilds.length} guilds with filter "${JSON.stringify(filter)}" while searching by KV`)
+        return guilds
     }
 
     invalidateCache(id: string) {

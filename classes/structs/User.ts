@@ -5,7 +5,12 @@ import {Setting} from "../../settings/Setting";
 import {ExtendedClient} from "../../types";
 import {ObjectFlags} from "./ObjectFlags";
 import {HydratedDocument} from "mongoose";
-import {concatMap, debounceTime, from, retry, Subject, tap} from "rxjs";
+import {catchError, concatMap, debounceTime, defer, EMPTY, from, retry, Subject, tap} from "rxjs";
+
+type SaveJob = {
+    resolve: () => void;
+    reject: (err: any) => void;
+};
 
 
 export default class User {
@@ -17,7 +22,8 @@ export default class User {
     public data: HydratedDocument<any>;
     public settings: Collection<string,Setting<unknown>>;
     public flags: ObjectFlags;
-    private saveQueue$: Subject<void>
+    private saveQueue$: Subject<SaveJob>
+    private pendingSaveJobs: SaveJob[] = []
     constructor(client: ExtendedClient, member: discord.GuildMember, guild: Guild, settings: Collection<string, Setting<unknown>>,data: any) {
         this.id = member.id
         this.member = member
@@ -30,8 +36,11 @@ export default class User {
         this.saveQueue$ = new Subject()
         this.saveQueue$.pipe(
             debounceTime(300),
-            concatMap(() =>
-                from(this.data.save()).pipe(
+            concatMap(() => {
+                const jobs = this.pendingSaveJobs
+                this.pendingSaveJobs = []
+                if (jobs.length === 0) return EMPTY
+                return defer(() => from(this.data.save())).pipe(
                     tap({
                         next: () => {
                             this.client.logger.debug(
@@ -53,9 +62,14 @@ export default class User {
                         count: 5,
                         delay: 1000 + (Math.random() * 600),
                         resetOnSuccess: true
-                    })
+                    }),
+                    tap({
+                        next: () => jobs.forEach(job => job.resolve()),
+                        error: err => jobs.forEach(job => job.reject(err)),
+                    }),
+                    catchError(() => EMPTY)
                 )
-            )
+            })
         ).subscribe({
             error: (err) => console.log(err)
         })
@@ -64,9 +78,15 @@ export default class User {
     public getMeta(channel: TextChannel) {
         return this.client.permissionHandler.getMemberMeta(this.guild.permissionOverrides, this.member, channel)
     }
-    public save(): void {
-        this.saveQueue$.next()
-        return;
+    public save(): Promise<void> {
+        const promise = new Promise<void>((resolve, reject) => {
+            const job: SaveJob = {resolve: () => resolve(), reject}
+            this.pendingSaveJobs.push(job)
+            this.saveQueue$.next(job)
+        })
+        promise.catch(() => {
+        })
+        return promise;
     }
 
 }

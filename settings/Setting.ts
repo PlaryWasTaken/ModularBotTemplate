@@ -1,7 +1,7 @@
 import {InteractionView} from "../util/InteractionView";
 import {Awaitable} from "@discordjs/util";
 import Guild from "../classes/structs/Guild";
-import {Guild as DiscordGuild, GuildMember} from "discord.js";
+import {EmbedBuilder, Guild as DiscordGuild, GuildMember} from "discord.js";
 import {ExtendedClient} from "../types";
 import User from "../classes/structs/User";
 import {BooleanSettingFile} from "./DefaultTypes/boolean";
@@ -12,17 +12,29 @@ export function defaultSaveMethod(client: ExtendedClient, entity: Guild | User, 
     const result = setting.value
     return client.settingsHandler.setSetting(entity, setting.id, setting.parseToDatabase ? setting.parseToDatabase(result) : result);
 }
-/** Modifies the condition for a setting to be modifiable to depend on a boolean setting being set to true */
+/**
+ * Modifies the condition for a setting to be modifiable to depend on a boolean setting being set to true.
+ *
+ * When the dependency is false, the dependent setting's in-memory `value` is also nullified on the
+ * entity's loaded clone (`guild.settings` / `user.settings`), so runtime readers see `undefined`.
+ * This is deliberately **in-memory only**: the stored DB value is untouched and is restored on the
+ * next settings reload / cache invalidation (e.g. when the dependency is toggled back on through
+ * `/configurações`, which invalidates the guild cache). Note the nullification happens when the
+ * condition is evaluated (editor flow / autocomplete), not continuously.
+ */
 export function createDependencies<T>(dependency: BooleanSettingFile, settings: Setting<T>[]) {
     for (const setting of settings) {
-        if (!setting.condition) setting.condition = async (guild: Guild) => !!guild.settings.get(dependency.id)?.value;
-        else {
-            const oldCondition = setting.condition;
-            setting.condition = async (guild: Guild, user: User) => {
-                return (await oldCondition(guild, user)) && !!guild.settings.get(dependency.id)?.value;
+        const oldCondition = setting.condition;
+        setting.condition = async (guild: Guild, user: User) => {
+            const dependencyOn = !!guild.settings.get(dependency.id)?.value;
+            if (!dependencyOn) {
+                const guildClone = guild.settings.get(setting.id);
+                if (guildClone) guildClone.value = undefined;
+                const userClone = user?.settings.get(setting.id);
+                if (userClone) userClone.value = undefined;
             }
-        }
-        // TODO: Implement further hooks to nullify currently set value if the dependency is set to false
+            return dependencyOn && (oldCondition ? await oldCondition(guild, user) : true);
+        };
     }
 }
 
@@ -58,6 +70,10 @@ export interface Setting<T> {
 
     id: string;
 
+    /* Optional module provenance, attached by the module loader (see moduleHandler); used for autocomplete labels/search. */
+    moduleName?: string;
+    moduleDisplayName?: string;
+
 
     /*
      * Type Defined Settings
@@ -82,6 +98,17 @@ export interface Setting<T> {
      */
     parseToField?: (value: T) => string;
     /*
+     * Format a value for display in the standard editor header (Valor atual/Padrão).
+     * Optional: buildSettingEmbed falls back to parseToField, then a generic formatter.
+     */
+    formatValue?: (value: T) => string;
+    /*
+     * The prototype (constructor) value, captured by the managers before the stored
+     * value overwrites `value` at load. Display-only: shown as 'Padrão' when it
+     * differs from the current value. Never used to synthesize a current value.
+     */
+    defaultValue?: T;
+    /*
      * Parse a value to a string to be saved in the database
      * Can be overridden
      */
@@ -102,4 +129,63 @@ export interface Setting<T> {
     clone: () => Setting<T>;
 
     condition?: (guild: Guild, user: User) => Awaitable<boolean>;
+}
+
+const truncateField = (text: string, max: number) => text.length > max ? text.slice(0, max - 1) + '…' : text;
+
+/*
+ * Format a setting value for display: formatValue ?? parseToField ?? generic fallback.
+ * Nullish/empty values render as 'Não definido' — checked explicitly (never `value || …`)
+ * so legitimate 0/false values are not conflated with unset. parseToField implementations
+ * in the built-in types dereference the value, so they are only called with a present value
+ * and are wrapped in try/catch.
+ */
+export function formatSettingValue<T>(setting: Setting<T>, value: T | undefined): string {
+    if (value === undefined || value === null || value === '' || (Array.isArray(value) && value.length === 0)) return 'Não definido';
+    try {
+        const formatted = setting.formatValue?.(value)
+            ?? setting.parseToField?.(value)
+            ?? (Array.isArray(value)
+                ? value.join(', ')
+                : typeof value === 'object'
+                    ? JSON.stringify(value) ?? String(value)
+                    : String(value));
+        return formatted ? formatted : 'Não definido';
+    } catch {
+        try {
+            return String(value);
+        } catch {
+            return 'Não definido';
+        }
+    }
+}
+
+/*
+ * Standard editor header embed: Descrição / Valor atual, plus a Padrão field when a
+ * loader-captured defaultValue differs from the current value. Enforces Discord embed
+ * limits (title 256, field values 1024, footer 2048) since InteractionView.update()
+ * swallows API errors silently. Editors with bespoke previews (arr/complex/embed)
+ * do not use this; module updateFn/override customization keeps precedence there.
+ */
+export function buildSettingEmbed<T>(
+    setting: Setting<T> & { structure?: { color?: string } },
+    opts?: { footer?: string | null; valueLabel?: string; value?: T; description?: string; showDefault?: boolean }
+): EmbedBuilder {
+    const currentValue = opts?.value !== undefined ? opts.value : setting.value;
+    const currentText = truncateField(formatSettingValue(setting, currentValue), 1024);
+    const fields = [
+        {name: 'Descrição', value: truncateField(opts?.description || setting.description || 'Sem descrição', 1024)},
+        {name: opts?.valueLabel ?? 'Valor atual', value: currentText}
+    ];
+    if (opts?.showDefault !== false && setting.defaultValue !== undefined) {
+        const defaultText = truncateField(formatSettingValue(setting, setting.defaultValue), 1024);
+        if (defaultText !== currentText) fields.push({name: 'Padrão', value: defaultText});
+    }
+    const color = setting.structure?.color;
+    const embed = new EmbedBuilder()
+        .setTitle(truncateField(`Configurar ${setting.name}`, 256))
+        .setFields(fields)
+        .setColor(color && /^#[0-9a-fA-F]{6}$/.test(color) ? color as `#${string}` : '#ffffff');
+    if (opts?.footer) embed.setFooter({text: truncateField(opts.footer, 2048)});
+    return embed;
 }

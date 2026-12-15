@@ -37,7 +37,7 @@ function addRandomIdToButtons(rows: ActionRowBuilder[], id: string): any {
 * Do not use the class directly, use the CreateView function instead
 * This class is used to create a view for a message, views don't need to be sent, the class handles that
 * Every time there is an update the view is called and if changes are detected the message is updated
-* Events: delete, any interaction component customId (Ex: Button with customId "button" will emit "button")
+* Events: deleted (lifecycle; payload is the deleted Message), any interaction component customId (Ex: Button with customId "button" will emit "button"). "delete" is only the button-customId namespace (e.g. "delete-<index>") — never use it for lifecycle handling.
  */
 export class InteractionView extends EventEmitter {
     public readonly interaction: RepliableInteraction;
@@ -81,8 +81,8 @@ export class InteractionView extends EventEmitter {
         }
         this.messageDeleteListener = (deleted) => {
             if (deleted.id === this.msgId) {
+                super.emit("deleted", deleted)
                 this.destroy("deleted")
-                super.emit("delete", deleted)
             }
         }
         this.client.on("interactionCreate", this.interactionListener as any)

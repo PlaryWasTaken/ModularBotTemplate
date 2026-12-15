@@ -650,13 +650,16 @@ export function EmbedCreator(view: AnyView, filter: (m: Message) => boolean, opt
                 await newView.update({embeds: [errEmbed], components: rows})
                 return
             }
-            embed
-                .spliceFields(position - 1, 0, {
-                    name: embed.data.fields?.[parseInt(args[0])].name as string,
-                    value: embed.data.fields?.[parseInt(args[0])].value as string,
-                    inline: embed.data.fields?.[parseInt(args[0])].inline as boolean
-                })
-                .spliceFields(parseInt(i.message.interaction?.values[0]), 1)
+            const oldIndex = parseInt(args[0])
+            const field = embed.data.fields?.[oldIndex]
+            if (!field) {
+                return await newView.update({embeds: [embed], components: rows})
+            }
+            const movedField = {...field}
+            // Remove first, then insert at the (0-based) target index: after
+            // removal the target index is the final position (1-based `position` - 1).
+            embed.spliceFields(oldIndex, 1)
+            embed.spliceFields(position - 1, 0, movedField)
             return await newView.update({embeds: [embed], components: rows})
         })
 

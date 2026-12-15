@@ -20,6 +20,8 @@ export default class Command implements BaseCommandConstructor {
         this.howToUse = params.howToUse;
         this.func = params.func;
         this.permissions = params.permissions;
+        if (params.disabled !== undefined) this.disabled = params.disabled;
+        if (params.appearsInHelp !== undefined) this.appearsInHelp = params.appearsInHelp;
     }
     get shouldAppearInHelp(): boolean {
         return this.appearsInHelp && !this.disabled;

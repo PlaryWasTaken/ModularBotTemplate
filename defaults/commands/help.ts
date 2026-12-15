@@ -219,12 +219,17 @@ function buildSlashCommandEmbed(command: SlashCommand, locale: string): EmbedBui
     const name    = (data.name_localizations as any)?.[locale] as string | undefined || data.name
     const desc    = (data.description_localizations as any)?.[locale] as string || data.description
 
-    const options = data.options?.map(opt => {
-        const optName = (opt.name_localizations as any)?.[locale] as string || opt.name
-        const optDesc = (opt.description_localizations as any)?.[locale] as string || opt.description
-        const req     = opt.required ? ` *${t(locale, 'required')}*` : ''
-        return `${BULLET} **${optName}**${req} — ${optDesc}`
-    }).join('\n') || t(locale, 'none')
+    const renderOptions = (options: readonly any[] | undefined, depth = 0): string[] =>
+        (options ?? []).flatMap(opt => {
+            const optName = (opt.name_localizations as any)?.[locale] as string || opt.name
+            const optDesc = (opt.description_localizations as any)?.[locale] as string || opt.description
+            const req     = opt.required ? ` *${t(locale, 'required')}*` : ''
+            const line    = `${'  '.repeat(depth)}${BULLET} **${optName}**${req} — ${optDesc}`
+            // Subcommands and subcommand groups nest their options recursively.
+            return [line, ...renderOptions(opt.options, depth + 1)]
+        })
+
+    const options = renderOptions(data.options).join('\n') || t(locale, 'none')
 
     return new EmbedBuilder()
         .setColor(ACCENT)
@@ -255,7 +260,7 @@ function backButton(locale: string, disabled = false): ButtonBuilder {
 
 function permissionsButton(locale: string, commandType: string, commandName: string): ButtonBuilder {
     return new ButtonBuilder()
-        .setCustomId(`viewPerms-${commandType}-${commandName}`)
+        .setCustomId(`viewPerms-${commandType}:${commandName}`)
         .setLabel(t(locale, 'permissions'))
         .setStyle(ButtonStyle.Secondary)
 }
@@ -313,7 +318,7 @@ export default new SlashCommand({
 
         // ── Direct command lookup ─────────────────────────────────────────────
         if (option) {
-            const [commandType, commandName] = option.split('-')
+            const [commandType, commandName] = option.split(':')
 
             // Permission check for direct lookup
             const visible = await canSee(`Help.Commands.${commandName}`, client, guild, member, channel, cache)
@@ -408,12 +413,12 @@ export default new SlashCommand({
                     const cmd = module.commands!.text.get(key)!
                     return !cmd.aliases.includes(key) && cmd.shouldAppearInHelp
                 })
-                .map(cmd => ({ label: cmd.name, value: `text-${cmd.name}`, name: cmd.name, command: cmd as Command | SlashCommand }))
+                .map(cmd => ({ label: cmd.name, value: `text:${cmd.name}`, name: cmd.name, command: cmd as Command | SlashCommand }))
                 .values() ?? []
 
             const slashCandidates = module.commands?.slash
                 .filter(cmd => cmd.shouldAppearInHelp)
-                .map(cmd => ({ label: `/${cmd.data.name}`, value: `slash-${cmd.data.name}`, name: cmd.data.name, command: cmd as Command | SlashCommand }))
+                .map(cmd => ({ label: `/${cmd.data.name}`, value: `slash:${cmd.data.name}`, name: cmd.data.name, command: cmd as Command | SlashCommand }))
                 .values() ?? []
 
             const allCandidates = [...textCandidates, ...slashCandidates]
@@ -493,7 +498,7 @@ export default new SlashCommand({
 
         // ── Command selected ──────────────────────────────────────────────────
         view.on('commandSelect', async i => {
-            const [type, name] = i.values[0].split('-')
+            const [type, name] = i.values[0].split(':')
             currentCommandType = type
             currentCommandName = name
 
@@ -520,14 +525,14 @@ export default new SlashCommand({
 
         // ── Permissions view ──────────────────────────────────────────────────
         view.on('viewPerms', async (i: ButtonInteraction, args: string[]) => {
-            const [type, name] = args
+            const [type, name] = args[0].split(':')
             await i.deferUpdate()
 
             const embed = await buildPermissionEmbed(name, client, guild, member, channel, locale)
 
             const backRow = new ActionRowBuilder<ButtonBuilder>().setComponents(
                 new ButtonBuilder()
-                    .setCustomId(`backToCommand-${type}-${name}`)
+                    .setCustomId(`backToCommand-${type}:${name}`)
                     .setLabel('← Voltar ao comando')
                     .setStyle(ButtonStyle.Secondary)
             )
@@ -537,7 +542,7 @@ export default new SlashCommand({
 
         // ── Back to command detail from permissions ────────────────────────────
         view.on('backToCommand', async (i: ButtonInteraction, args: string[]) => {
-            const [type, name] = args
+            const [type, name] = args[0].split(':')
             await i.deferUpdate()
 
             let embed: EmbedBuilder
@@ -579,15 +584,17 @@ export default new SlashCommand({
 
         if (matchedModule) {
             const mod = client.modules.get(matchedModule)
-            if (mod) {
+            if (mod && await canSee(`Help.Module.${mod.name}`, client, guild as any, member, channel, cache)) {
                 const textCmds = mod.commands?.text.map((cmd, key) => {
                     if (cmd.aliases.includes(key) || !cmd.shouldAppearInHelp) return null
-                    return { name: `[${mod.name} · Texto] ${cmd.name}`, value: `text-${cmd.name}` }
+                    return { name: `[${mod.name} · Texto] ${cmd.name}`, value: `text:${cmd.name}` }
                 }).filter(Boolean) as { name: string; value: string }[] ?? []
 
                 const slashCmds = mod.commands?.slash.map(cmd => {
-                    if (!cmd.shouldAppearInHelp) return null
-                    return { name: `[${mod.name} · Slash] /${cmd.data.name}`, value: `slash-${cmd.data.name}` }
+                    if (!cmd.shouldAppearInHelp || !interaction.memberPermissions?.has(
+                        BigInt(cmd.data.default_member_permissions || PermissionsBitField.Flags.SendMessages)
+                    )) return null
+                    return { name: `[${mod.name} · Slash] /${cmd.data.name}`, value: `slash:${cmd.data.name}` }
                 }).filter(Boolean) as { name: string; value: string }[] ?? []
 
                 candidates = [...textCmds, ...slashCmds]
@@ -597,14 +604,14 @@ export default new SlashCommand({
             const textCmds = client.commands.text.map((cmd, key) => {
                 if (seen.has(cmd.name) || !cmd.shouldAppearInHelp) return null
                 seen.add(cmd.name)
-                return { name: `[${cmd.module} · Texto] ${cmd.name}`, value: `text-${cmd.name}` }
+                return { name: `[${cmd.module} · Texto] ${cmd.name}`, value: `text:${cmd.name}` }
             }).filter(Boolean) as { name: string; value: string }[]
 
             const slashCmds = client.commands.slash
                 .filter(cmd => cmd.shouldAppearInHelp && interaction.memberPermissions?.has(
                     BigInt(cmd.data.default_member_permissions || PermissionsBitField.Flags.SendMessages)
                 ))
-                .map(cmd => ({ name: `[${cmd.module} · Slash] /${cmd.data.name}`, value: `slash-${cmd.data.name}` }))
+                .map(cmd => ({ name: `[${cmd.module} · Slash] /${cmd.data.name}`, value: `slash:${cmd.data.name}` }))
 
             candidates = [...textCmds, ...slashCmds]
         }
@@ -612,7 +619,7 @@ export default new SlashCommand({
         // Filter by Help.Commands.* permission
         const allowed = (await Promise.all(
             candidates.map(async c => {
-                const cmdName = c.value.split('-')[1]
+                const cmdName = c.value.split(':')[1]
                 const ok = await canSee(`Help.Commands.${cmdName}`, client, guild as any, member, channel, cache)
                 return ok ? c : null
             })

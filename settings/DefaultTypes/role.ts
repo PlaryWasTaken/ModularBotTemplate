@@ -7,7 +7,7 @@ import {
     RoleSelectMenuInteraction
 } from "discord.js";
 import {InteractionView} from "../../util/InteractionView";
-import {Setting} from "../Setting";
+import {buildSettingEmbed, Setting} from "../Setting";
 import {ExtendedClient} from "../../types";
 
 type RoleSettingStructure = {
@@ -57,14 +57,15 @@ export class RoleSettingFile implements Setting<Role> {
             const roleSelectMenu = new RoleSelectMenuBuilder()
                 .setMaxValues(this.max || 1)
                 .setMinValues(this.min || 1)
-                .setPlaceholder(this.placeholder || 'Selecione um canal')
+                .setPlaceholder(this.placeholder || 'Selecione um cargo')
                 .setCustomId('select')
             const row = new ActionRowBuilder<RoleSelectMenuBuilder>()
                 .setComponents([roleSelectMenu])
-            const embed = new EmbedBuilder()
-                .setTitle(`Configurar ${this.name}`)
-                .setDescription(this.description || 'Selecione um cargo')
-                .setColor(this.structure.color as `#${string}` ?? `#ffffff`)
+            // Standard header: Valor atual now shows the current role (parseToField).
+            // Description resolution is embedDescription || description (see channel.ts).
+            const embed = buildSettingEmbed(this, {
+                description: this.descriptionMetadata || this.description || 'Selecione um cargo'
+            })
             await view.update({
                 embeds: [embed],
                 components: [row],

@@ -5,7 +5,7 @@ import {
     ActionRowBuilder,
     BaseMessageOptions,
     ButtonBuilder, ButtonInteraction,
-    ButtonStyle
+    ButtonStyle, StringSelectMenuBuilder, StringSelectMenuInteraction
 } from "discord.js";
 import {EventEmitter} from "events";
 import {Awaitable} from "@discordjs/util";
@@ -68,26 +68,77 @@ class PaginatorComponent extends EventEmitter {
         }
         this.view.on('nextPage', this.nextPageInteraction.bind(this));
         this.view.on('previousPage', this.previousPageInteraction.bind(this));
+        this.view.on('selectPage', this.selectPageInteraction.bind(this));
+        this.view.on('selectPageMenu', this.selectPageMenuInteraction.bind(this));
     }
     private addPaginationControls(page: Page) {
         if (page.hasControls) return page;
         page.hasControls = true;
         const components = page.components ?? []
 
-        if (this.flags.includes(PaginatorFlags.RemovePrevious)) this.buttons.splice(0,1)
-        if (this.flags.includes(PaginatorFlags.RemoveSelect)) this.buttons.splice(1,1)
-        if (this.flags.includes(PaginatorFlags.RemoveNext)) this.buttons.splice(2,1)
+        const buttons = [...this.buttons].filter((_, index) => {
+            if (index === 0 && this.flags.includes(PaginatorFlags.RemovePrevious)) return false;
+            if (index === 1 && this.flags.includes(PaginatorFlags.RemoveSelect)) return false;
+            if (index === 2 && this.flags.includes(PaginatorFlags.RemoveNext)) return false;
+            return true;
+        });
         const row = new ActionRowBuilder<any>()
-            .setComponents(this.buttons);
+            .setComponents(buttons);
         // @ts-ignore
         components.push(row)
         // @ts-ignore
         page.components = components;
         return page
     }
-    private async updateView(page: number) {
+    private async updateView(page: number, options?: {withSelect?: boolean}) {
         const pageData = this.pageUpdate ? await this.pageUpdate(this.pages[page]) : this.pages[page];
-        await this.view.update(this.addPaginationControls(pageData))
+        if (!pageData) return;
+        // Derive the count from pages itself: callers may replace `pages`
+        // wholesale (see arr.ts), leaving `totalPages` stale.
+        const totalPages = this.pages.length;
+        const showSelect = !!options?.withSelect
+            && totalPages > 1
+            && !this.flags.includes(PaginatorFlags.RemoveSelect);
+        if (!showSelect) {
+            await this.view.update(this.addPaginationControls(pageData))
+            return;
+        }
+        // Render on a shallow copy so the select row never leaks into the
+        // stored page (which later previous/next renders would reuse).
+        const copy: Page = {...pageData, components: [...(pageData.components ?? [])]};
+        const controlled = this.addPaginationControls(copy);
+        const components = [...(controlled.components ?? [])] as any[];
+        // Discord allows at most 5 action rows; skip the menu if full.
+        if (components.length >= 5) {
+            await this.view.update(controlled);
+            return;
+        }
+        const selectRow = new ActionRowBuilder<StringSelectMenuBuilder>()
+            .setComponents([this.buildPageSelectMenu(totalPages)]);
+        // Insert above the pagination-controls row (appended last by
+        // addPaginationControls); fall back to appending if there is none.
+        if (components.length > 0) components.splice(components.length - 1, 0, selectRow);
+        else components.push(selectRow);
+        await this.view.update({...controlled, components});
+    }
+    private pageLabel(index: number): string {
+        const embed: any = (this.pages[index]?.embeds as any)?.[0];
+        // EmbedBuilder stores its title under `.data`; APIEmbed uses `.title`.
+        const title: unknown = embed?.data?.title ?? embed?.title;
+        const label = typeof title === 'string' && title ? `${index + 1}: ${title}` : `Página ${index + 1}`;
+        return label.slice(0, 100);
+    }
+    private buildPageSelectMenu(totalPages: number) {
+        // Discord caps a select menu at 25 options.
+        const count = Math.min(totalPages, 25);
+        return new StringSelectMenuBuilder()
+            .setCustomId('selectPageMenu')
+            .setPlaceholder('Selecione uma página')
+            .addOptions(Array.from({length: count}, (_, index) => ({
+                label: this.pageLabel(index),
+                value: String(index),
+                default: index === this.currentPage
+            })));
     }
     private async nextPageInteraction(interaction: ButtonInteraction) {
         if (this.currentPage + 1 < this.totalPages) {
@@ -102,8 +153,25 @@ class PaginatorComponent extends EventEmitter {
             await interaction.reply({content: "Você está na última página", ephemeral: true})
         }
     }
+    private async selectPageInteraction(interaction: ButtonInteraction) {
+        await interaction.deferUpdate()
+        // updateView degrades to a normal render when there is a single
+        // page or PaginatorFlags.RemoveSelect is set.
+        await this.updateView(this.currentPage, {withSelect: true});
+    }
+    private async selectPageMenuInteraction(interaction: StringSelectMenuInteraction) {
+        const index = parseInt(interaction.values?.[0] ?? '', 10);
+        await interaction.deferUpdate()
+        if (Number.isNaN(index) || index < 0 || index >= this.pages.length) {
+            await this.updateView(this.currentPage);
+            return;
+        }
+        this.currentPage = index;
+        // Normal render: pagination controls only, select menu removed.
+        await this.updateView(this.currentPage);
+    }
     private async previousPageInteraction(interaction: ButtonInteraction) {
-        if (this.currentPage - 1 > 0) {
+        if (this.currentPage - 1 >= 0) {
             this.currentPage--;
             await interaction.deferUpdate()
             await this.updateView(this.currentPage);

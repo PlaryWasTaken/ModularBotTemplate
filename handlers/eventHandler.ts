@@ -16,6 +16,10 @@ async function findJsFiles(dir: string, logger: Logger): Promise<Array<Event<any
         } else if (path.extname(filePath) === '.ts' || path.extname(filePath) === '.js') {
             logger.info(`Found event file ${filePath}`);
             const event = require(filePath)
+            if (!event?.event?.event || typeof event.event.func !== 'function') {
+                logger.error(`Skipping event file ${filePath}: no usable event export`);
+                continue;
+            }
             results.push(event.event);
         }
     }
@@ -28,23 +32,10 @@ export default async (client: ExtendedClient, module: Module) => {
     const eventsByModule: Event<any>[] = []
     if (module.name === 'Default') {
         const files = await findJsFiles(`./defaults/events`, eventLogger);
-        /*
-        for (const file of files) {
-            eventLogger.info(`Loading event ${file.event} from Defaults`);
-            client.on(file.event, file.func.bind(null, client, module.logger));
-        }
-         */
         eventsByModule.push(...files)
         eventLogger.notice(`Loaded ${files.length} default events to the cache, and waiting for the client to be ready`);
     } else {
         const files = await findJsFiles(`${module.path}/${module.data.eventsFolder}`, eventLogger);
-
-        /*
-        for (const file of files) {
-            eventLogger.info(`Loading event ${file.event} from module ${module.name}`);
-            client.on(file.event, file.func.bind(null, client, module.logger));
-        }
-         */
         eventsByModule.push(...files)
         eventLogger.info(`Loaded ${files.length} events for module ${module.data.name} to the cache, and waiting for the client to be ready`);
     }

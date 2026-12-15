@@ -3,22 +3,38 @@ import {
     ButtonBuilder,
     EmbedBuilder,
     ButtonStyle,
-    ButtonInteraction
+    ButtonInteraction,
+    ModalBuilder,
+    LabelBuilder,
+    TextInputBuilder,
+    TextInputStyle,
+    ModalSubmitInteraction,
+    MessageFlags
 } from "discord.js";
 import {InteractionView} from "../../util/InteractionView";
-import {BaseSettingStructure, Setting} from "../Setting";
+import {BaseSettingStructure, buildSettingEmbed, Setting} from "../Setting";
 import {FuckDiscordJSReallyFuckThem} from "../../types";
 
 
 
 
-type StringSettingStructure = BaseSettingStructure & {
+export type StringSettingStructure = BaseSettingStructure & {
     filter?: {
         fn: (value: string) => boolean;
         error: string;
         footer?: string;
     }
+    /** Use a single-line (Short) text input instead of the default Paragraph input. */
+    short?: boolean;
+    /** Maximum input length, capped at Discord's 4000-char limit. Defaults to 4000. */
+    maxLength?: number;
+    /** Allow submitting an empty value (resolves with ''). Defaults to false. */
+    allowEmpty?: boolean;
+    /** Optional placeholder shown in the modal input. */
+    placeholder?: string;
 }
+
+const truncate = (text: string, max: number) => text.length > max ? text.slice(0, max) : text
 
 export class StringSettingFile implements Setting<string> {
     public type = 'string';
@@ -45,108 +61,51 @@ export class StringSettingFile implements Setting<string> {
         this.filter = setting.filter
     }
 
+    // Preserve the legacy display rule; empty/unset is handled by formatSettingValue.
+    public formatValue(value: string): string {
+        return value.length > 1000 ? 'Texto não possivel de visualizar' : value
+    }
+
     public run(view: InteractionView): Promise<string> {
         return new Promise(async (resolve) => {
-            const valueText = (this.value?.length ?? 0) > 1000 ? `Texto não possivel de visualizar` : this.value ?? 'Não definido'
-            const embed = new EmbedBuilder()
-                .setTitle(`Configurar ${this.name}`)
-                .setFields([
-                    {
-                        name: 'Descrição',
-                        value: `${this.description}`,
-                    },
-                    {
-                        name: 'Valor atual',
-                        value: valueText,
-                    }
-                ])
-                .setColor(this.structure.color as `#${string}` ?? `#ffffff`)
-                .setFooter(this.filter?.footer ? {text: this.filter.footer ?? ''} : null)
-            const buttons = new ActionRowBuilder<ButtonBuilder>()
+            const currentValue = this.value as string
+            let settled = false
+            const settle = (value: string) => {
+                if (settled) return
+                settled = true
+                resolve(value)
+            }
+            // Settle with the current value (no change) if the view ends (timeout/deletion)
+            // before a modal is submitted or cancelled, so no path hangs.
+            view.once('end', () => settle(currentValue))
+
+            const displayValue = (value?: string) => (value?.length ?? 0) > 1000 ? `Texto não possivel de visualizar` : value ?? 'Não definido'
+            const valueText = displayValue(this.value)
+
+            const makeButtons = () => new ActionRowBuilder<ButtonBuilder>()
                 .setComponents([
                     new ButtonBuilder()
                         .setCustomId('set')
                         .setLabel('Definir')
-                        .setStyle(ButtonStyle.Primary)
+                        .setStyle(ButtonStyle.Primary),
+                    new ButtonBuilder()
+                        .setCustomId('cancel')
+                        .setLabel('Cancelar')
+                        .setStyle(ButtonStyle.Secondary)
                 ])
-            await view.update({
-                embeds: [embed],
-                components: [buttons]
-            })
-            view.on('set', async (i: FuckDiscordJSReallyFuckThem<ButtonInteraction>) => {
-                await i.deferUpdate()
-                const embed = new EmbedBuilder()
-                    .setTitle(`Configurar ${this.name}`)
-                    .setFields([
-                        {
-                            name: 'Descrição',
-                            value: `${this.description}`,
-                        },
-                        {
-                            name: 'Valor atual',
-                            value: valueText,
-                        }
-                    ])
-                    .setColor(`#ffffff`)
-                    .setFooter({text: 'Você tem 30 segundos para mandar o novo valor'})
+
+            const renderEditor = async (footer?: string) => {
+                const embed = buildSettingEmbed(this, {
+                    footer: footer !== undefined ? footer : (this.filter?.footer ?? null)
+                })
                 await view.update({
                     embeds: [embed],
-                    components: []
+                    components: [makeButtons()]
                 })
-                const value = await i.channel?.awaitMessages({
-                    filter: m => m.author.id === view.interaction.user.id,
-                    max: 1,
-                    time: 30000
-                }).then(async collected => {
-                    const msg = collected.first()
-                    if (!msg) return undefined
-                    await msg.delete()
-                    return msg.content
-                }).catch(() => undefined)
-                if (!value) {
-                    const embed = new EmbedBuilder()
-                        .setTitle(`Configurar ${this.name}`)
-                        .setFields([
-                            {
-                                name: 'Descrição',
-                                value: `${this.description}`,
-                            },
-                            {
-                                name: 'Valor atual',
-                                value: valueText,
-                            }
-                        ])
-                        .setColor(`#ffffff`)
-                        .setFooter({text: 'Você não enviou um valor a tempo'})
-                    await view.update({
-                        embeds: [embed],
-                        components: []
-                    })
-                    return
-                }
-                if (this.filter && !this.filter.fn(value)) {
-                    const embed = new EmbedBuilder()
-                        .setTitle(`Configurar ${this.name}`)
-                        .setFields([
-                            {
-                                name: 'Descrição',
-                                value: `${this.description}`,
-                            },
-                            {
-                                name: 'Valor atual',
-                                value: valueText,
-                            }
-                        ])
-                        .setColor(`#ffffff`)
-                        .setFooter({text: this.filter.error})
-                    await view.update({
-                        embeds: [embed],
-                        components: [buttons]
-                    })
-                    return
-                }
-                const newValueText = (value?.length ?? 0) > 1000 ? `Texto não possivel de visualizar` : value ?? 'Não definido'
-                const embed2 = new EmbedBuilder()
+            }
+
+            const renderSuccess = async (value: string) => {
+                const embed = new EmbedBuilder()
                     .setTitle(`Configurar ${this.name}`)
                     .setFields([
                         {
@@ -161,18 +120,102 @@ export class StringSettingFile implements Setting<string> {
                         },
                         {
                             name: 'Novo valor',
-                            value: newValueText,
+                            value: displayValue(value),
                             inline: true
                         }
                     ])
                     .setColor(`#ffffff`)
                 await view.update({
-                    embeds: [embed2],
+                    embeds: [embed],
                     components: []
                 })
+            }
+
+            await renderEditor()
+
+            view.on('cancel', async (i: FuckDiscordJSReallyFuckThem<ButtonInteraction>) => {
+                if (settled) return
+                await i.deferUpdate().catch(() => undefined)
+                const embed = new EmbedBuilder()
+                    .setTitle(`Configurar ${this.name}`)
+                    .setFields([
+                        {
+                            name: 'Descrição',
+                            value: `${this.description}`,
+                        },
+                        {
+                            name: 'Valor atual',
+                            value: valueText,
+                        }
+                    ])
+                    .setColor(`#ffffff`)
+                    .setFooter({text: 'Edição cancelada'})
+                await view.update({
+                    embeds: [embed],
+                    components: []
+                }).catch(() => undefined)
+                settle(currentValue)
                 view.destroy()
-                view = undefined as any // Destroying view to prevent memory leaks
-                resolve(value)
+            })
+
+            view.on('set', async (i: FuckDiscordJSReallyFuckThem<ButtonInteraction>) => {
+                if (settled) return
+                const allowEmpty = !!this.structure.allowEmpty
+                const rawMaxLength = this.structure.maxLength
+                const maxLength = rawMaxLength !== undefined && Number.isFinite(rawMaxLength)
+                    ? Math.min(4000, Math.max(1, Math.floor(rawMaxLength)))
+                    : 4000
+                const textInput = new TextInputBuilder()
+                    .setCustomId("configText")
+                    .setStyle(this.structure.short ? TextInputStyle.Short : TextInputStyle.Paragraph)
+                    .setRequired(!allowEmpty)
+                    .setMinLength(allowEmpty ? 0 : 1)
+                    .setMaxLength(maxLength)
+                if (this.structure.placeholder) textInput.setPlaceholder(truncate(this.structure.placeholder, 100))
+                if (this.value && this.value.length <= maxLength) textInput.setValue(this.value)
+                const label = new LabelBuilder()
+                    .setLabel(truncate(this.name, 45))
+                    .setTextInputComponent(textInput)
+                const description = truncate(this.description, 90)
+                if (description) label.setDescription(description)
+                const modal = new ModalBuilder()
+                    .setCustomId("abc")
+                    .setTitle(truncate(`Editando ${this.name}`, 45))
+                    .setLabelComponents(label)
+                await view.showModal(i, modal)
+            })
+
+            view.on('abc', async (i: ModalSubmitInteraction) => {
+                if (settled) return
+                const value = i.fields.getTextInputValue("configText")
+                const allowEmpty = !!this.structure.allowEmpty
+
+                if (!allowEmpty && value === '') {
+                    await i.reply({
+                        content: 'Você precisa enviar um valor.',
+                        flags: MessageFlags.Ephemeral
+                    }).catch(() => undefined)
+                    await renderEditor('Você precisa enviar um valor.')
+                    return
+                }
+
+                // An explicitly allowed empty value resolves as '' without running the filter,
+                // so settings that permit clearing can actually be cleared.
+                if (!(allowEmpty && value === '') && this.filter && !this.filter.fn(value)) {
+                    await i.reply({
+                        content: truncate(this.filter.error, 2000),
+                        flags: MessageFlags.Ephemeral
+                    }).catch(() => undefined)
+                    await renderEditor(this.filter.error)
+                    return
+                }
+
+                // Ack the modal submit exactly once (ephemerally, without claiming the
+                // value was saved yet — persistence is owned by the caller in settings.ts).
+                await i.deferReply({flags: MessageFlags.Ephemeral}).catch(() => undefined)
+                await renderSuccess(value).catch(() => undefined)
+                settle(value)
+                view.destroy()
             })
         })
     }

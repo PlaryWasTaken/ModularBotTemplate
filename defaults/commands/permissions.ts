@@ -165,7 +165,7 @@ export default new SlashCommand({
                         granted:   'Permitido',
                         denied:    'Negado',
                         unknown:   'Caminho desconhecido (não registrado na árvore)',
-                        abstained: 'Sem regra correspondente (padrão: negar)',
+                        abstained: 'Sem regra correspondente',
                     };
 
                     pathBlock = [

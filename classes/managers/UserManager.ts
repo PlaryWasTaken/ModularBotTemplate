@@ -8,6 +8,8 @@ import { StopWatch } from '@slime/stopwatch';
 import {HydratedDocument} from "mongoose";
 import {Hour} from "../../util/timeConstants";
 
+const cacheKey = (id: string, guild: string) => `${id}:${guild}`
+
 class TTLUserCache extends Collection<string, User> {
     constructor() {
         super();
@@ -17,7 +19,7 @@ class TTLUserCache extends Collection<string, User> {
         super.clear()
     }
     invalidate(id: string, guild: string) {
-        super.delete(id + guild)
+        super.delete(cacheKey(id, guild))
     }
 }
 
@@ -41,6 +43,9 @@ async function getAllSettings (client: ExtendedClient, userData: any, guild: dis
         setting.parse = originalSetting.parse
         setting.parseToDatabase = originalSetting.parseToDatabase
         setting.condition = originalSetting.condition
+        setting.formatValue = originalSetting.formatValue
+        // Capture the prototype default before load/parse/raw assignment overwrites it (display-only 'Padrão').
+        setting.defaultValue = setting.value
 
 
         const settingData = userData.settings.get(setting.id) as DbSetting
@@ -52,9 +57,20 @@ async function getAllSettings (client: ExtendedClient, userData: any, guild: dis
             settingsMap.set(setting.id, setting)
             continue
         }
-        if (settingData || settingData === false) {
+        if (settingData != null) {
             if (setting.parse) {
-                setting.value = await setting.parse(settingData, client, userData, guild, user)
+                try {
+                    setting.value = await setting.parse(settingData, client, userData, guild, user)
+                } catch (e) {
+                    logger.error(`Failed to parse setting ${setting.id} for user ${user.id} in guild ${guild.id}`, {
+                        error: e,
+                        setting: setting,
+                        guild: {
+                            id: guild.id,
+                            name: guild.name
+                        }
+                    })
+                }
             } else {
                 setting.value = settingData
             }
@@ -69,7 +85,7 @@ async function getAllSettings (client: ExtendedClient, userData: any, guild: dis
 type FetchOptions = {
     cacheOnly: boolean
 }
-export default class userHandler {
+export default class UserManager {
     private readonly client: ExtendedClient;
     private readonly logger: Logger;
     private cache: TTLUserCache
@@ -79,168 +95,162 @@ export default class userHandler {
         this.cache = new TTLUserCache()
     }
     fetchFromCache(id: string, guild: string): User | undefined {
-        if (this.cache.has(id + guild)) {
+        const key = cacheKey(id, guild)
+        if (this.cache.has(key)) {
             this.logger.debug(`Fetched from cache user ${id}`)
-            return this.cache.get(id + guild) as User
+            return this.cache.get(key) as User
         }
         return undefined
     }
     overrideCacheEntry(id: string, guild: string, user: User): void {
-        this.cache.set(id+guild, user)
+        this.cache.set(cacheKey(id, guild), user)
     }
-    fetch(id: string, guild: string, options?: FetchOptions): Promise<User> {
-        return new Promise(async (resolve, err) => {
-            if (this.client.globalLock.isBusy('fullyReady')) await this.client.globalLock.acquire('fullyReady', () => {})
-            await this.client.globalLock.acquire(id + guild, async () => {
-                if (this.cache.has(id + guild)) {
-                    this.logger.debug(`Fetched from cache user ${id}`)
-                    return resolve(this.cache.get(id + guild) as User)
-                }
-                if (options?.cacheOnly) return err("No cached member!")
-                const userProfile = await this.client.defaultModels.user.findOne({id: id, guildId: guild})
-                if (!userProfile) return err('No user profile!')
-                const guildObj = await this.client.guildHandler.fetchOrCreate(guild).catch(() => {})
-                if (!guildObj) return err('No guild found with the id!')
-                const member = await guildObj.guild.members.fetch(id).catch(() => {
-                })
-                if (!member) return err('No member!')
-                const fetchedUser = new User(this.client, member,guildObj, await getAllSettings(this.client, userProfile, guildObj.guild, this.logger, member), userProfile)
-                this.cache.set(id + guild, fetchedUser)
-                resolve(fetchedUser)
-            })
-        })
-    }
-
-    fetchOrCreate(id: string, guild: string): Promise<User> {
-        return new Promise(async (resolve, err) => {
-            if (this.client.globalLock.isBusy('fullyReady')) await this.client.globalLock.acquire('fullyReady', () => {})
-            await this.client.globalLock.acquire(id + guild, async () => {
-                if (this.cache.has(id + guild)) {
-                    this.logger.debug(`Fetched from cache user ${id}`)
-                    return resolve(this.cache.get(id + guild) as User)
-                }
-                this.logger.debug(`Fetching user ${id} from guild ${guild}`)
-                let userProfile = await this.client.defaultModels.user.findOne({id: id, guildId: guild})
-                const guildObj = await this.client.guildHandler.fetchOrCreate(guild).catch(() => {
-                })
-                if (!guildObj) return err('No guild!')
-                if (!userProfile) {
-                    const profile = await this.client.defaultModels.user.create({
-                        id: id,
-                        guildId: guild
-                    })
-                    await profile.save()
-                    userProfile = await this.client.defaultModels.user.findOne({id: id, guildId: guild})
-                }
-                // this.logger.debug(`Created user profile if it didn't exist` )
-                const member = await guildObj.guild.members.fetch(id).catch(() => {
-                })
-                if (!member) {
-                    //await userProfile.delete()
-                    return err('No member!')
-                }
-                this.logger.debug(`Fetched user ${id} from guild ${guild}`)
-                const fetchedUser = new User(this.client, member, guildObj, await getAllSettings(this.client, userProfile, guildObj.guild, this.logger, member), userProfile)
-                this.cache.set(id + guild, fetchedUser)
-                resolve(fetchedUser)
-            })
-        })
-    }
-
-    delete(id: string, guild: string) {
-        return new Promise(async (resolve, err) => {
-            if (this.client.globalLock.isBusy('fullyReady')) await this.client.globalLock.acquire('fullyReady', () => {})
-
-            const userProfile = await this.client.defaultModels.user.findOneAndDelete({id: id, guildId: guild})
-            if (!userProfile) err('No user profile!')
-            resolve(userProfile)
-        })
-    }
-
-    create(id: string, guild: string): Promise<User> {
-        return new Promise(async (resolve, err) => {
-            if (this.client.globalLock.isBusy('fullyReady')) await this.client.globalLock.acquire('fullyReady', () => {})
-
-            const userTest = await this.client.defaultModels.user.findOne({id: id, guildId: guild})
-            if (userTest) return err('User already exists!')
-            const userProfile = await this.client.defaultModels.user.create({
-                id: id,
-                guildId: guild
-            })
-            await userProfile.save()
+    async fetch(id: string, guild: string, options?: FetchOptions): Promise<User> {
+        if (this.client.globalLock.isBusy('fullyReady')) await this.client.globalLock.acquire('fullyReady', () => {})
+        const key = cacheKey(id, guild)
+        return this.client.globalLock.acquire(key, async () => {
+            if (this.cache.has(key)) {
+                this.logger.debug(`Fetched from cache user ${id}`)
+                return this.cache.get(key) as User
+            }
+            if (options?.cacheOnly) throw "No cached member!"
+            const userProfile = await this.client.defaultModels.user.findOne({id: id, guildId: guild})
+            if (!userProfile) throw 'No user profile!'
             const guildObj = await this.client.guildHandler.fetchOrCreate(guild).catch(() => {})
-            if (!guildObj) return err('No guild!')
+            if (!guildObj) throw 'No guild found with the id!'
             const member = await guildObj.guild.members.fetch(id).catch(() => {
             })
-            if (!member) return err('No member!')
+            if (!member) throw 'No member!'
             const fetchedUser = new User(this.client, member,guildObj, await getAllSettings(this.client, userProfile, guildObj.guild, this.logger, member), userProfile)
-            this.cache.set(id + guild, fetchedUser)
-            resolve(fetchedUser)
+            this.cache.set(key, fetchedUser)
+            return fetchedUser
         })
     }
 
-    findOrCreateProfile(id: string, guild: string): Promise<HydratedDocument<any>> {
-        return new Promise(async (resolve) => {
-            if (this.client.globalLock.isBusy('fullyReady')) await this.client.globalLock.acquire('fullyReady', () => {})
-
+    async fetchOrCreate(id: string, guild: string): Promise<User> {
+        if (this.client.globalLock.isBusy('fullyReady')) await this.client.globalLock.acquire('fullyReady', () => {})
+        const key = cacheKey(id, guild)
+        return this.client.globalLock.acquire(key, async () => {
+            if (this.cache.has(key)) {
+                this.logger.debug(`Fetched from cache user ${id}`)
+                return this.cache.get(key) as User
+            }
+            this.logger.debug(`Fetching user ${id} from guild ${guild}`)
             let userProfile = await this.client.defaultModels.user.findOne({id: id, guildId: guild})
+            const guildObj = await this.client.guildHandler.fetchOrCreate(guild).catch(() => {
+            })
+            if (!guildObj) throw 'No guild!'
+            let created = false
             if (!userProfile) {
                 const profile = await this.client.defaultModels.user.create({
                     id: id,
                     guildId: guild
                 })
                 await profile.save()
+                created = true
                 userProfile = await this.client.defaultModels.user.findOne({id: id, guildId: guild})
             }
-            resolve(userProfile)
-        })
-    }
-    fetchDocumentsFromDB(filter: any): Promise<Array<HydratedDocument<any>>> {
-        return new Promise(async (resolve, reject) => {
-            if (this.client.globalLock.isBusy('fullyReady')) await this.client.globalLock.acquire('fullyReady', () => {})
-
-            const userProfiles = await this.client.defaultModels.user.find(filter)
-            if (!userProfiles || userProfiles.length === 0) return reject('No user profiles!')
-
-            return resolve(userProfiles)
-        })
-    }
-
-    findByKV(filter: any): Promise<Array<User>> {
-        return new Promise(async (resolve, err) => {
-            if (this.client.globalLock.isBusy('fullyReady')) await this.client.globalLock.acquire('fullyReady', () => {})
-            await this.client.globalLock.acquire(`multiFind`, async () => {
-                const userProfiles = await this.client.defaultModels.user.find(filter)
-                if (!userProfiles || userProfiles.length === 0) return err('No user profiles!')
-                const guilds = userProfiles.map((profile: any) => profile.guildId)
-                const guildArray = await getGuilds(this.client, guilds)
-                const userIdsByGuild = new Map<string, string[]>()
-                userProfiles.forEach((profile: any) => {
-                    userIdsByGuild.set(profile.guildId, [...(userIdsByGuild.get(profile.guildId) || []), profile.id])
-                })
-                const usersByGuild = new Map<string, Collection<string, GuildMember> | GuildMember>()
-                for (const guild of guildArray) {
-                    const ids = userIdsByGuild.get(guild.guild.id)
-                    const members = await guild.guild.members.fetch({user: ids}).catch(() => {
-                    })
-                    if (!members) continue
-                    usersByGuild.set(guild.guild.id, members)
-                }
-                const userArray: User[] = []
-                for (const guild of guildArray) {
-                    const members = usersByGuild.get(guild.guild.id) as Collection<string, GuildMember> | GuildMember | undefined
-                    if (members instanceof Collection) {
-                        for (const member of members.values()) {
-                            const data = userProfiles.find((profile: User) => profile.id === member.id)
-                            userArray.push(new User(this.client, member, guild, await getAllSettings(this.client, data, guild.guild, this.logger, member), data))
-                        }
-                    } else if (members instanceof GuildMember) {
-                        const data = userProfiles.find((profile: User) => profile.id === members.id)
-                        userArray.push(new User(this.client, members, guild, await getAllSettings(this.client, data, guild.guild, this.logger, members), data))
-                    }
-                }
-                resolve(userArray)
+            // this.logger.debug(`Created user profile if it didn't exist` )
+            const member = await guildObj.guild.members.fetch(id).catch(() => {
             })
+            if (!member) {
+                if (created) await this.client.defaultModels.user.findOneAndDelete({id: id, guildId: guild})
+                throw 'No member!'
+            }
+            this.logger.debug(`Fetched user ${id} from guild ${guild}`)
+            const fetchedUser = new User(this.client, member, guildObj, await getAllSettings(this.client, userProfile, guildObj.guild, this.logger, member), userProfile)
+            this.cache.set(key, fetchedUser)
+            return fetchedUser
+        })
+    }
+
+    async delete(id: string, guild: string) {
+        if (this.client.globalLock.isBusy('fullyReady')) await this.client.globalLock.acquire('fullyReady', () => {})
+
+        const userProfile = await this.client.defaultModels.user.findOneAndDelete({id: id, guildId: guild})
+        this.cache.invalidate(id, guild)
+        if (!userProfile) throw 'No user profile!'
+        return userProfile
+    }
+
+    async create(id: string, guild: string): Promise<User> {
+        if (this.client.globalLock.isBusy('fullyReady')) await this.client.globalLock.acquire('fullyReady', () => {})
+        const key = cacheKey(id, guild)
+        return this.client.globalLock.acquire(key, async () => {
+            const userTest = await this.client.defaultModels.user.findOne({id: id, guildId: guild})
+            if (userTest) throw 'User already exists!'
+            const userProfile = await this.client.defaultModels.user.create({
+                id: id,
+                guildId: guild
+            })
+            await userProfile.save()
+            const guildObj = await this.client.guildHandler.fetchOrCreate(guild).catch(() => {})
+            if (!guildObj) throw 'No guild!'
+            const member = await guildObj.guild.members.fetch(id).catch(() => {
+            })
+            if (!member) throw 'No member!'
+            const fetchedUser = new User(this.client, member,guildObj, await getAllSettings(this.client, userProfile, guildObj.guild, this.logger, member), userProfile)
+            this.cache.set(key, fetchedUser)
+            return fetchedUser
+        })
+    }
+
+    async findOrCreateProfile(id: string, guild: string): Promise<HydratedDocument<any>> {
+        if (this.client.globalLock.isBusy('fullyReady')) await this.client.globalLock.acquire('fullyReady', () => {})
+
+        let userProfile = await this.client.defaultModels.user.findOne({id: id, guildId: guild})
+        if (!userProfile) {
+            const profile = await this.client.defaultModels.user.create({
+                id: id,
+                guildId: guild
+            })
+            await profile.save()
+            userProfile = await this.client.defaultModels.user.findOne({id: id, guildId: guild})
+        }
+        return userProfile
+    }
+    async fetchDocumentsFromDB(filter: any): Promise<Array<HydratedDocument<any>>> {
+        if (this.client.globalLock.isBusy('fullyReady')) await this.client.globalLock.acquire('fullyReady', () => {})
+
+        const userProfiles = await this.client.defaultModels.user.find(filter)
+        if (!userProfiles || userProfiles.length === 0) throw 'No user profiles!'
+
+        return userProfiles
+    }
+
+    async findByKV(filter: any): Promise<Array<User>> {
+        if (this.client.globalLock.isBusy('fullyReady')) await this.client.globalLock.acquire('fullyReady', () => {})
+        return this.client.globalLock.acquire(`multiFind`, async () => {
+            const userProfiles = await this.client.defaultModels.user.find(filter)
+            if (!userProfiles || userProfiles.length === 0) throw 'No user profiles!'
+            const guilds = userProfiles.map((profile: any) => profile.guildId)
+            const guildArray = await getGuilds(this.client, guilds)
+            const userIdsByGuild = new Map<string, string[]>()
+            userProfiles.forEach((profile: any) => {
+                userIdsByGuild.set(profile.guildId, [...(userIdsByGuild.get(profile.guildId) || []), profile.id])
+            })
+            const usersByGuild = new Map<string, Collection<string, GuildMember> | GuildMember>()
+            for (const guild of guildArray) {
+                const ids = userIdsByGuild.get(guild.guild.id)
+                const members = await guild.guild.members.fetch({user: ids}).catch(() => {
+                })
+                if (!members) continue
+                usersByGuild.set(guild.guild.id, members)
+            }
+            const userArray: User[] = []
+            for (const guild of guildArray) {
+                const members = usersByGuild.get(guild.guild.id) as Collection<string, GuildMember> | GuildMember | undefined
+                if (members instanceof Collection) {
+                    for (const member of members.values()) {
+                        const data = userProfiles.find((profile: User) => profile.id === member.id && (profile as any).guildId === (member.guild?.id ?? guild.guild.id))
+                        userArray.push(new User(this.client, member, guild, await getAllSettings(this.client, data, guild.guild, this.logger, member), data))
+                    }
+                } else if (members instanceof GuildMember) {
+                    const data = userProfiles.find((profile: User) => profile.id === members.id && (profile as any).guildId === (members.guild?.id ?? guild.guild.id))
+                    userArray.push(new User(this.client, members, guild, await getAllSettings(this.client, data, guild.guild, this.logger, members), data))
+                }
+            }
+            return userArray
         })
     }
 

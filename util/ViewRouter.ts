@@ -86,9 +86,11 @@ export class ViewRouter extends EventEmitter {
     public async pop() {
         const page = this.stack.pop();
         if (!page) return;
-        this.view.setId(page.id);
-        await this.view.update(page.style);
-        return page.id;
+        const top = this.stack[this.stack.length - 1];
+        if (!top) return page.id;
+        this.view.setId(top.id);
+        await this.view.update(top.style);
+        return top.id;
     }
 
     public clearStack() {

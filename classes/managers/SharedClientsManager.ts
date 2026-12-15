@@ -12,7 +12,7 @@ export default class SharedClientsManager extends Collection<string, any> {
         let client = super.get(name)
         if (!client) {
             client = ensureFn()
-            if (client === null) {
+            if (client == null) {
                 throw new Error(`Houve um erro ao iniciar o client ${name}`)
             }
             super.set(name, client)
@@ -27,7 +27,7 @@ export default class SharedClientsManager extends Collection<string, any> {
                 this.client.logger.error(JSON.stringify(err, undefined, 2))
                 return null
             })
-            if (client === null) {
+            if (client == null) {
                 throw new Error(`Houve um erro ao iniciar o client ${name}`)
             }
             super.set(name, client)

@@ -19,11 +19,13 @@ export default class SlashCommand implements BaseCommandConstructor {
     public appearsInHelp: boolean = true;
 
     public autoCompleteFunc?: (args: SlashCommandAutoCompleteArgs) => void;
-    constructor({ data, func, global, autoCompleteFunc }: SlashCommandConstructor) {
+    constructor({ data, func, global, autoCompleteFunc, disabled, appearsInHelp }: SlashCommandConstructor) {
         this.data = data;
         this.func = func;
         this.global = global || false;
         this.autoCompleteFunc = autoCompleteFunc;
+        if (disabled !== undefined) this.disabled = disabled;
+        if (appearsInHelp !== undefined) this.appearsInHelp = appearsInHelp;
     }
 
     get shouldAppearInHelp(): boolean {
