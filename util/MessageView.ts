@@ -60,7 +60,13 @@ function addRandomIdToButtons(rows: ActionRowBuilder[], id: string): any {
             const split = customId.split("-")
             const viewId = split.pop()
             if (viewId === id) return component
-            component.setCustomId( customId + '-' + id)
+            if (
+    typeof customId === "string" &&
+    "setCustomId" in component &&
+    typeof component.setCustomId === "function"
+) {
+    component.setCustomId(customId + "-" + id);
+}
             return component
         }))
         return row
